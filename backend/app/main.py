@@ -34,7 +34,7 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # Global Semaphore to limit concurrent LLM calls across all background tasks
-llm_semaphore = asyncio.Semaphore(5)
+llm_semaphore = asyncio.Semaphore(settings.LLM_CONCURRENCY)
 
 # Idempotency guard for retried ingest POSTs: client_request_id -> (job_id, timestamp).
 # ponytail: in-process dict; lost on instance restart, TTL 1h. A retry after a full
@@ -348,7 +348,10 @@ async def process_log_ingest_job(job_id: str, session_id: str, source_type: str,
                         db.update_raw_log(raw_log["id"], raw_log["redacted_content"], raw_log["redaction_applied"], "processed")
                         
                 except Exception as e:
-                    print(f"LLM Classification batch failed: {e}")
+                    print(f"LLM Classification batch failed: {type(e).__name__}: {e}")
+                    # These lines were already counted as processed during parsing;
+                    # move them to failed so processed + failed never exceeds total.
+                    processed_count -= len(batch)
                     failed_count += len(batch)
                     # Mark all raw logs in this batch as failed
                     for _, raw_log in batch:
@@ -362,7 +365,8 @@ async def process_log_ingest_job(job_id: str, session_id: str, source_type: str,
             await asyncio.gather(*(process_llm_batch(batch) for batch in unmatched_batches))
             
         # 5. Complete job
-        final_status = "completed" if failed_count < len(logs) else "failed"
+        # An empty batch has nothing to fail; only mark failed when every line failed.
+        final_status = "failed" if logs and failed_count >= len(logs) else "completed"
         db.update_job(job_id, processed_logs=processed_count, failed_logs=failed_count, status=final_status)
         
     except Exception as e:
@@ -393,11 +397,10 @@ def ingest_logs(request: Request, payload: IngestRequest, bg_tasks: BackgroundTa
             )
 
     # Validate source_type
-    allowed_sources = ["nginx", "auth", "syslog", "custom"]
-    if payload.source_type not in allowed_sources:
+    if payload.source_type not in settings.ALLOWED_LOG_SOURCES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"error": "invalid_source_type", "detail": f"Source type must be one of: {allowed_sources}"}
+            detail={"error": "invalid_source_type", "detail": f"Source type must be one of: {settings.ALLOWED_LOG_SOURCES}"}
         )
         
     # Validate line counts (cap 500 lines)
@@ -423,7 +426,6 @@ def ingest_logs(request: Request, payload: IngestRequest, bg_tasks: BackgroundTa
             if now - ts > DEDUPE_TTL_SECONDS:
                 del _ingest_dedupe[rid]
         if client_req_id in _ingest_dedupe:
-            session = get_valid_session(payload.session_id)
             return {
                 "status": "queued",
                 "job_id": _ingest_dedupe[client_req_id][0],

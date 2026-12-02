@@ -1,0 +1,36 @@
+{
+ "seed": 7,
+ "benign_frac": 0.4,
+ "windows_train": 609,
+ "windows_val": 55,
+ "windows_with_no_finding": 305,
+ "lines": 10339,
+ "labels": {
+  "attack": 1695,
+  "benign": 8644
+ },
+ "hard_negatives": 1656,
+ "categories": {
+  "CRED_STUFFING": 525,
+  "BRUTE_FORCE": 333,
+  "RECON": 201,
+  "PASSWORD_SPRAY": 125,
+  "PROMPT_INJECTION": 120,
+  "B64_PAYLOAD": 104,
+  "ANOMALOUS_LOGIN": 86,
+  "DATA_EXFIL": 84,
+  "SQLI": 20,
+  "PERSISTENCE": 19,
+  "PRIV_ESC": 18,
+  "DEFENSE_EVASION": 15,
+  "CMD_INJECTION": 12,
+  "XSS": 12,
+  "SSRF": 10,
+  "WEBSHELL": 8,
+  "PATH_TRAVERSAL": 3
+ },
+ "origin": {
+  "dev_seed": 1310,
+  "synthetic": 9029
+ }
+}

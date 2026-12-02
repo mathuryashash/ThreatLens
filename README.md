@@ -1,6 +1,27 @@
 # ThreatLens — Security Log Triage Dashboard
 
-> A session-scoped security log triage dashboard for nginx and Linux auth events. Paste logs, the backend runs deterministic rules for common attacks, sends unmatched lines to a Groq-hosted Llama model for advisory classification, and shows prioritized explanations in a session-scoped feed.
+## Evals, LLM judge and fine-tune (new)
+
+ThreatLens now ships a full evaluation setup on top of the detector. Details and the exact commands are in [VERIFY.md](VERIFY.md).
+
+| What | Result (held-out test split, 203 lines) |
+|---|---|
+| Rules only | F1 0.740 |
+| Rules + Gemini flash-lite | F1 0.991 (P 0.991, R 0.991) |
+| Rules + Groq gpt-oss-20b | F1 0.963 |
+| Rules + QLoRA Qwen2.5-0.5B (local, 8 GB GPU) | F1 0.748, $0 per call, offline |
+| LLM-as-judge agreement with labelled explanations | Cohen's kappa 0.29 -> 0.75 |
+
+- `evals/golden/` 371-line labelled golden set (dev/test split, 47 hard negatives, 18 categories); see LABELING.md.
+- `evals/run.py --provider rules|gemini|groq|local --split test` runs the real pipeline and reports per-category P/R/F1, tokens, cost, p50/p95.
+- `evals/judge/` LLM-as-judge calibrated against hand labels; `promptfooconfig.yaml` regression suite; env-gated Langfuse tracing.
+- `evals/finetune/` QLoRA training with a train/test overlap filter (0 overlap), model card and [head-to-head](evals/finetune/HEAD_TO_HEAD.md). The fine-tune loses to the API models on F1; it is reported as measured.
+- `.github/workflows/evals.yml` fails the build if recall/F1 drop below thresholds.
+
+Caveats: the logs are synthetic, labels come from one annotator, and each LLM configuration was run once.
+
+
+> A session-scoped security log triage dashboard for nginx and Linux auth events. Paste logs, the backend runs deterministic rules for common attacks, sends unmatched lines to a Groq-hosted LLM (gpt-oss) for advisory classification, and shows prioritized explanations in a session-scoped feed.
 
 **Live demo:** https://threatlenss.vercel.app — backend: https://threatlens-qd5e.onrender.com
 
@@ -8,7 +29,7 @@
 ![React 19](https://img.shields.io/badge/React-19-61dafb)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Python-blue)
 ![Supabase](https://img.shields.io/badge/DB-Supabase-green)
-![Groq](https://img.shields.io/badge/AI-Groq%20Llama-orange)
+![Groq](https://img.shields.io/badge/AI-Groq%20gpt--oss-orange)
 ![GitHub last commit](https://img.shields.io/github/last-commit/mathuryashash/ThreatLens)
 
 ---
@@ -62,7 +83,7 @@ The sample contains SQLi, SSRF, XSS, path traversal, SSH brute force (auth forma
 | Frontend | Next.js 16 App Router, React 19, Tailwind 4 — **Vercel** |
 | Backend | FastAPI (Python, slowapi rate limits) — **Render** |
 | Database | Supabase PostgreSQL (in-memory mock fallback) |
-| AI | Groq llama-3.1-8b-instant (classify), llama-3.3-70b-versatile (explain); optional Gemini swap |
+| AI | Groq `openai/gpt-oss-20b` (classify), `openai/gpt-oss-120b` (explain), overridable via `GROQ_CLASSIFY_MODEL` / `GROQ_EXPLAIN_MODEL`; optional Gemini swap (`LLM_PROVIDER=gemini`, `GEMINI_MODEL`, default `gemini-flash-lite-latest`) |
 
 ---
 
@@ -103,6 +124,8 @@ Supabase optional: apply `docs/optional/DATABASE_SCHEMA.md` SQL, else run with `
 | Start command | `uvicorn main:app --host 0.0.0.0 --port $PORT` |
 | `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` | Supabase project |
 | `GROQ_API_KEY`, `LLM_PROVIDER=groq` | LLM |
+| `GROQ_CLASSIFY_MODEL`, `GROQ_EXPLAIN_MODEL`, `GEMINI_MODEL` | Model ids (defaults: `openai/gpt-oss-20b`, `openai/gpt-oss-120b`, `gemini-flash-lite-latest`) |
+| `LLM_CONCURRENCY`, `LLM_MAX_RETRIES`, `LLM_RETRY_MAX_WAIT`, `GROQ_REASONING_EFFORT` | LLM throughput tuning (defaults 5 / 6 / 30s / low). Groq free tier is ~8k tokens/min, so 429s are retried with backoff |
 | `FRONTEND_ORIGIN` | `https://threatlenss.vercel.app` — must byte-match; **no trailing slash** |
 | `ALLOW_MOCK_DB` | `false` |
 
@@ -130,11 +153,11 @@ flowchart LR
     API --> P["Parser"]
     P --> R["Redactor"]
     R --> X["Rules engine"]
-    X -->|"unmatched, ≤20/batch"| L["Groq llama-3.1-8b-instant"]
+    X -->|"unmatched, ≤20/batch"| L["Groq openai/gpt-oss-20b"]
     X -->|"matched"| T[("Supabase / MockDB")]
     L -->|"classifications"| T
     T -->|"session-scoped feed"| U
-    U -->|"POST /api/explain"| E["Groq llama-3.3-70b-versatile"]
+    U -->|"POST /api/explain"| E["Groq openai/gpt-oss-120b"]
     E -->|"cached briefs"| T
 
     style L fill:#3b0764,stroke:#a855f7
