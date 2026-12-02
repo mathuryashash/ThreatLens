@@ -14,7 +14,7 @@ ThreatLens now ships a full evaluation setup on top of the detector. Details and
 
 - `evals/golden/` 371-line labelled golden set (dev/test split, 47 hard negatives, 18 categories); see LABELING.md.
 - `evals/run.py --provider rules|gemini|groq|local --split test` runs the real pipeline and reports per-category P/R/F1, tokens, cost, p50/p95.
-- `evals/judge/` LLM-as-judge calibrated against hand labels; `promptfooconfig.yaml` regression suite; env-gated Langfuse tracing.
+- `evals/judge/` LLM-as-judge calibrated against reference labels (written by an AI agent, single annotator); `promptfooconfig.yaml` regression suite; env-gated Langfuse tracing.
 - `evals/finetune/` QLoRA training with a train/test overlap filter (0 overlap), model card and [head-to-head](evals/finetune/HEAD_TO_HEAD.md). The fine-tune loses to the API models on F1; it is reported as measured.
 - `.github/workflows/evals.yml` fails the build if recall/F1 drop below thresholds.
 
